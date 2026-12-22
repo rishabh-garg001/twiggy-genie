@@ -1,0 +1,35 @@
+import express, { type ErrorRequestHandler } from "express";
+import type { accounts } from "./accounts";
+import { authenticateUser, evalProfile, issueEvalToken, type Users } from "./auth";
+import type { commerce } from "./commerce";
+import { CommerceError } from "./orders";
+import { apiRoutes } from "./routes";
+
+const STATUS: Record<string, number> = { INVALID_REQUEST: 400, INVALID_CREDENTIALS: 401, INVALID_REFRESH: 401,
+  FORBIDDEN: 403, EMAIL_TAKEN: 409, CART_CONFLICT: 409, CONFIRMATION_USED: 409 };
+
+export function createApp(users: Users, secret: string, extra?: { accounts: ReturnType<typeof accounts>; shop: ReturnType<typeof commerce> }) {
+  if (secret.length < 32) throw new Error("JWT_SECRET must be at least 32 characters");
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "10kb" }));
+  app.get("/health", (_req, res) => { res.json({ status: "ok" }); });
+  app.post("/api/eval/token", (req, res, next) => {
+    const body = evalProfile.safeParse(req.body);
+    if (!body.success) return void res.status(400).json({ error: "INVALID_REQUEST" });
+    issueEvalToken(body.data, users, secret).then(token => res.json({ token }), next);
+  });
+  app.get("/api/v1/auth/me", authenticateUser(users, secret), (_req, res) => { res.json(res.locals.user); });
+  if (extra) app.use("/api/v1", apiRoutes(users, secret, extra.accounts, extra.shop));
+  const onError: ErrorRequestHandler = (err, _req, res, _next) => {
+    if (err instanceof CommerceError) {
+      const status = STATUS[err.code] ?? (err.code.endsWith("NOT_FOUND") ? 404 : 422);
+      return void res.status(status).json({ error: err.code });
+    }
+    const status = err?.status === 400 || err?.status === 413 ? err.status : 500;
+    if (status === 500) console.error(err);
+    res.status(status).json({ error: status === 500 ? "INTERNAL_ERROR" : "INVALID_REQUEST" });
+  };
+  app.use(onError);
+  return app;
+}
