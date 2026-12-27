@@ -46,6 +46,8 @@ export const users: Users = {
 
 
 const passwords = new Map<string, string>(), refresh = new Map<string, { userId: string; expiresAt: number }>();
+const verifications = new Map<string, import("../src/accounts").VerificationRecord>();
+const authRateLimits = new Map<string, { count: number; resetAt: number }>();
 export const accountStore: AccountStore = {
   async findByEmail(e) { const user = [...accounts.values()].find(u => u.email === e);
     return user ? { user, passwordHash: passwords.get(user.id)! } : null; },
@@ -55,4 +57,36 @@ export const accountStore: AccountStore = {
   async update(id, patch) { const u = accounts.get(id); if (!u) return null; Object.assign(u, patch); return u; },
   async saveRefresh(h, userId, expiresAt) { refresh.set(h, { userId, expiresAt }); },
   async consumeRefresh(h) { const t = refresh.get(h) ?? null; refresh.delete(h); return t; },
+  async saveVerification(record) { verifications.set(record.email, record); },
+  async findVerification(email) { return verifications.get(email) ?? null; },
+  async replaceVerification(email, otpHash, expiresAt, resendAfter, now) {
+    const record = verifications.get(email);
+    if (!record || record.resendAfter > now) return false;
+    verifications.set(email, { ...record, otpHash, expiresAt, resendAfter, attempts: 0 });
+    return true;
+  },
+  async incrementVerificationAttempts(email, now) {
+    const record = verifications.get(email);
+    if (!record || record.expiresAt <= now || record.attempts >= 5) return null;
+    const updated = { ...record, attempts: record.attempts + 1 };
+    verifications.set(email, updated);
+    return updated;
+  },
+  async markEmailVerified(id) {
+    const user = accounts.get(id);
+    if (!user || user.emailVerified) return false;
+    user.emailVerified = true;
+    return true;
+  },
+  async deleteVerification(email) { verifications.delete(email); },
+  async consumeRateLimit(key, max, windowMs, now) {
+    let bucket = authRateLimits.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + windowMs };
+      authRateLimits.set(key, bucket);
+    }
+    if (bucket.count >= max) return false;
+    bucket.count += 1;
+    return true;
+  },
 };

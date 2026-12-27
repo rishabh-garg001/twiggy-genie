@@ -69,6 +69,23 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .switch-auth { text-align: center; font-size: 12px; color: var(--muted); margin-top: 22px; }
 .switch-auth button { border: 0; background: none; color: var(--green); font-weight: 800; margin-left: 5px; }
 .error-note { color: #b33e37; background: #fff0ee; border-radius: 8px; padding: 10px; font-size: 12px; margin-top: 12px; }
+.field-error { color: #b33e37; font-size: 11px; margin: 6px 0 0; }
+.password-hint { color: var(--muted); font-size: 10px; line-height: 1.5; margin: 6px 0 0; }
+.verification-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 16px; }
+.verification-actions button { padding: 5px; border: 0; background: transparent; color: var(--green); font-size: 12px; font-weight: 700; }
+.toast-stack { position: fixed; z-index: 10000; right: 22px; bottom: 22px; display: grid; gap: 10px; width: min(390px, calc(100vw - 32px)); pointer-events: none; }
+.toast { display: flex; align-items: center; gap: 11px; min-height: 56px; padding: 13px 14px; border: 1px solid #e6e9e1; border-radius: 12px; background: #fff; box-shadow: 0 12px 35px #1f33221c; color: var(--ink); pointer-events: auto; animation: toast-enter .18s ease-out; }
+.toast-icon { display: grid; place-items: center; flex: 0 0 auto; }
+.toast-message { flex: 1; font-size: 13px; line-height: 1.45; }
+.toast-close { display: grid; place-items: center; flex: 0 0 auto; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: #84916f; }
+.toast-success .toast-icon { color: #28734b; }
+.toast-error .toast-icon { color: #b42318; }
+.toast-warning .toast-icon { color: #a56308; }
+.toast-info .toast-icon { color: #3a6d9d; }
+.toast-loading .toast-icon { color: var(--green); }
+.toast-spinner { animation: spin 1s linear infinite; }
+@keyframes toast-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+@media(max-width:700px) { .toast-stack { right: 16px; bottom: 16px; } }
 
 .app-shell { display: grid; grid-template-columns: 235px minmax(0,1fr); min-height: 100vh; }
 .sidebar { background: #fff; border-right: 1px solid var(--line); padding: 28px 17px 20px; display: flex; flex-direction: column; gap: 13px; }
@@ -82,6 +99,10 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .profile-mini strong { font-size: 12px; }.profile-mini small { font-size: 10px; color: var(--muted); margin-top: 3px; }
 .logout { width: 100%; }
 .main-panel { min-width: 0; padding: 30px 35px; }
+.admin-layout { display: flex; width: 100%; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; background: #f5f6f0; color: #202b23; font-family: Inter, Arial, sans-serif; }
+.admin-sidebar { display: flex; flex: 0 0 245px; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; overflow-y: auto; padding: 22px; background: #173b2b; color: #fff; }
+.admin-sidebar-footer { margin-top: auto; }
+.admin-content { flex: 1; min-width: 0; min-height: 0; height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior-y: contain; padding: 30px 35px; }
 .topbar { display: flex; justify-content: space-between; align-items: center; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
 .topbar h2,.section-title h2 { font: 800 25px Manrope,sans-serif; letter-spacing: -.8px; margin: 7px 0 0; }
 .top-user { display: flex; align-items: center; gap: 9px; color: #72796d; font-size: 11px; }
@@ -185,6 +206,17 @@ button:disabled { opacity: .55; cursor: not-allowed; }
   .section-title h2 { font-size: 20px; }
 }
 
+@media(max-width:700px) {
+  .admin-layout { flex-direction: column; }
+  .admin-sidebar { flex: 0 0 auto; width: 100%; height: auto; max-height: 45vh; max-height: 45dvh; flex-direction: row; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 5px; overflow-y: auto; padding: 12px; }
+  .admin-sidebar > h2 { flex: 0 0 auto; margin: 0 8px 0 0 !important; }
+  .admin-sidebar > p { flex: 1 1 130px; margin: 0 0 0 4px !important; }
+  .admin-sidebar > button { flex: 1 1 auto; justify-content: center; margin: 0 2px 0 0 !important; padding: 10px 8px !important; }
+  .admin-sidebar-footer { display: flex; flex: 1 0 100%; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px !important; }
+  .admin-sidebar-footer > div { margin: 0 0 0 4px !important; padding: 0 !important; border-top: 0 !important; }
+  .admin-sidebar-footer > button { width: auto !important; padding: 9px 12px !important; }
+  .admin-content { flex: 1; width: 100%; height: auto; padding: 18px 14px; }
+}
 
 .markdown-body {
   line-height: 1.7;

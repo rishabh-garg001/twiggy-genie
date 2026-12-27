@@ -8,6 +8,7 @@ import {
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import AdminPanel from './AdminPanel'
+import { useToast } from './ToastContext'
 
 type UserData = {
   id?: string
@@ -18,6 +19,27 @@ type UserData = {
   role?: 'USER' | 'ADMIN' | 'SUPER_ADMIN'
 }
 const API_BASE = import.meta.env.VITE_API_URL || ''
+const authErrorMessage = (error: unknown) => {
+  const code = error instanceof Error ? error.message : ''
+  const messages: Record<string, string> = {
+    EMAIL_TAKEN: 'An account with this email already exists. Sign in or verify the pending account.',
+    INVALID_CREDENTIALS: 'Email or password is incorrect.',
+    UNAUTHORIZED: 'Your session has expired. Please sign in again.',
+    EMAIL_NOT_VERIFIED: 'Please verify your email before signing in.',
+    EMAIL_NOT_FOUND: 'No pending account was found for this email.',
+    EMAIL_ALREADY_VERIFIED: 'This email is already verified. You can sign in.',
+    EMAIL_DELIVERY_FAILED: 'We could not send the verification email. Wait a minute, then try resending the code.',
+    OTP_INVALID: 'That code is incorrect. Check the email and try again.',
+    OTP_EXPIRED: 'That code has expired. Request a new verification code.',
+    OTP_RESEND_COOLDOWN: 'Please wait a minute before requesting another code.',
+    OTP_ATTEMPTS_EXCEEDED: 'Too many incorrect codes. Request a new code and try again.',
+    RATE_LIMITED: 'Too many attempts. Please wait before trying again.',
+    INTERNAL_ERROR: 'A server error occurred. Please try again shortly.',
+    INVALID_REQUEST: 'Please check the form fields and correct any highlighted values.',
+  }
+  if (code === 'Failed to fetch' || error instanceof TypeError) return 'Network error. Check your connection and try again.'
+  return messages[code] || code || 'Something went wrong. Please try again.'
+}
 const api = async (path: string, options: RequestInit = {}, token?: string) => {
   const response = await fetch(`${API_BASE}/api/v1${path}`, {
     ...options,
@@ -65,6 +87,7 @@ type ChatMessage = {
 }
 
 export default function App() {
+  const { notify, dismiss } = useToast()
   const [token, setToken] = useState(localStorage.getItem('twiggy_token') || '')
   const [user, setUser] = useState<UserData | null>(null)
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
@@ -75,6 +98,12 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false)
   const [authError, setAuthError] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [verificationEmail, setVerificationEmail] = useState('')
+  const [verificationCode, setVerificationCode] = useState('')
+  const [verificationLoading, setVerificationLoading] = useState(false)
+  const [resendLoading, setResendLoading] = useState(false)
 
   const [restaurants, setRestaurants] = useState<Restaurant[]>([])
   const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null)
@@ -86,7 +115,6 @@ export default function App() {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [preview, setPreview] = useState<any>(null)
-  const [notice, setNotice] = useState('')
 
 //   const emptyDish = {
 //   id: '',
@@ -110,6 +138,7 @@ export default function App() {
       setCart(await api('/cart', {}, accessToken))
     } catch (e) {
       console.error('Cart load failed', e)
+      notify('error', authErrorMessage(e))
     }
   }
 
@@ -119,7 +148,7 @@ export default function App() {
       const data = await api('/restaurants', {}, accessToken)
       setRestaurants(data.restaurants || [])
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : 'Could not load restaurants')
+      notify('error', authErrorMessage(e))
     }
   }
 
@@ -127,10 +156,11 @@ export default function App() {
     try {
       const data = await api('/auth/me', {}, accessToken)
       setUser(data)
-    } catch {
+    } catch (e) {
       localStorage.removeItem('twiggy_token')
       setToken('')
       setUser(null)
+      notify('error', authErrorMessage(e))
     }
   }
 
@@ -140,33 +170,132 @@ export default function App() {
       loadRestaurants(token)
       loadCart(token)
     }
-  }, [token])
+  }, [token, notify])
+
+  const validateAuth = () => {
+    const errors: Record<string, string> = {}
+    const email = authForm.email.trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 120) {
+      errors.email = 'Enter a valid email address.'
+    }
+    if (!authForm.password) errors.password = 'Password is required.'
+    if (authMode === 'register') {
+      if (!authForm.name.trim()) errors.name = 'Name is required.'
+      else if (authForm.name.trim().length > 80) errors.name = 'Name must be 80 characters or fewer.'
+      if (authForm.password.length < 8) errors.password = 'Password must be at least 8 characters.'
+      else if (!/[A-Z]/.test(authForm.password) || !/[a-z]/.test(authForm.password) ||
+        !/\d/.test(authForm.password) || !/[^A-Za-z0-9]/.test(authForm.password)) {
+        errors.password = 'Use uppercase and lowercase letters, a number, and a special character.'
+      } else if (authForm.password.length > 72 || new TextEncoder().encode(authForm.password).length > 72) {
+        errors.password = 'Password must be no more than 72 bytes.'
+      }
+      if (confirmPassword !== authForm.password) errors.confirmPassword = 'Passwords do not match.'
+      if (!authForm.city.trim()) errors.city = 'City is required.'
+      else if (authForm.city.trim().length > 60) errors.city = 'City must be 60 characters or fewer.'
+    } else if (authForm.password.length > 72 || new TextEncoder().encode(authForm.password).length > 72) {
+      errors.password = 'Password must be no more than 72 bytes.'
+    }
+    setFieldErrors(errors)
+    return Object.keys(errors).length === 0
+  }
 
   const submitAuth = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!validateAuth()) return
     setAuthLoading(true)
     setAuthError('')
+    const loadingToast = notify('loading', authMode === 'login' ? 'Signing in…' : 'Creating your account…')
     try {
       const path = authMode === 'login' ? '/auth/login' : '/auth/register'
       const body = authMode === 'login'
-        ? { email: authForm.email, password: authForm.password }
+        ? { email: authForm.email.trim(), password: authForm.password }
         : {
-            name: authForm.name,
-            email: authForm.email,
+            name: authForm.name.trim(),
+            email: authForm.email.trim(),
             password: authForm.password,
             city: authForm.city,
             dietaryPreference: authForm.dietaryPreference,
             allergens: [],
           }
       const data = await api(path, { method: 'POST', body: JSON.stringify(body) })
+      if (data.verificationRequired) {
+        setVerificationEmail(data.email)
+        setVerificationCode('')
+        setAuthForm(form => ({ ...form, password: '' }))
+        setConfirmPassword('')
+        notify('success', 'Verification email sent. Enter the 6-digit code to continue.')
+        return
+      }
       localStorage.setItem('twiggy_token', data.accessToken)
       localStorage.setItem('twiggy_refresh', data.refreshToken)
       setUser(data.user)
       setToken(data.accessToken)
+      notify('success', 'Signed in successfully. Welcome back!')
     } catch (e) {
-      setAuthError(e instanceof Error ? e.message : 'Authentication failed')
+      const code = e instanceof Error ? e.message : ''
+      const message = authErrorMessage(e)
+      setAuthError(message)
+      if (code === 'EMAIL_DELIVERY_FAILED' || code === 'EMAIL_NOT_VERIFIED') {
+        setVerificationEmail(authForm.email.trim())
+        setAuthForm(form => ({ ...form, password: '' }))
+        setConfirmPassword('')
+      }
+      notify(code === 'EMAIL_DELIVERY_FAILED' ? 'warning' : 'error', message)
     } finally {
+      dismiss(loadingToast)
       setAuthLoading(false)
+    }
+  }
+
+  const verifyEmail = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!/^\d{6}$/.test(verificationCode)) {
+      setAuthError('Enter the 6-digit code from your email.')
+      return
+    }
+    setVerificationLoading(true)
+    setAuthError('')
+    const loadingToast = notify('loading', 'Verifying your email…')
+    try {
+      await api('/auth/verify-email', {
+        method: 'POST',
+        body: JSON.stringify({ email: verificationEmail, otp: verificationCode }),
+      })
+      setVerificationEmail('')
+      setVerificationCode('')
+      setAuthMode('login')
+      setAuthForm(form => ({ ...form, password: '' }))
+      setConfirmPassword('')
+      setAuthError('')
+      notify('success', 'Email verified. You can now sign in.')
+    } catch (e) {
+      const message = authErrorMessage(e)
+      setAuthError(message)
+      notify('error', message)
+    } finally {
+      dismiss(loadingToast)
+      setVerificationLoading(false)
+    }
+  }
+
+  const resendVerification = async () => {
+    setResendLoading(true)
+    setAuthError('')
+    const loadingToast = notify('loading', 'Sending a new verification code…')
+    try {
+      await api('/auth/resend-verification', {
+        method: 'POST',
+        body: JSON.stringify({ email: verificationEmail }),
+      })
+      setVerificationCode('')
+      notify('success', 'A new verification code was sent.')
+    } catch (e) {
+      const message = authErrorMessage(e)
+      setAuthError(message)
+      notify('error', message)
+    } finally {
+      dismiss(loadingToast)
+      setResendLoading(false)
     }
   }
 
@@ -192,13 +321,12 @@ export default function App() {
 
   const openMenu = async (restaurant: Restaurant) => {
     setSelectedRestaurant(restaurant)
-    setNotice('')
     try {
       const data = await api(`/restaurants/${restaurant.id}/menu`, {}, token)
       setMenu(data.dishes || data.menu || [])
       setActiveTab('restaurants')
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : 'Could not load menu')
+      notify('error', authErrorMessage(e))
     }
   }
 
@@ -209,9 +337,9 @@ export default function App() {
         body: JSON.stringify({ dishId: dish.id, quantity: 1, replaceCart: false }),
       }, token)
       await loadCart()
-      setNotice(`${dish.name} added to cart`)
+      notify('success', `${dish.name} added to your cart.`)
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : 'Could not add item')
+      notify('error', authErrorMessage(e))
     }
   }
 
@@ -236,9 +364,10 @@ export default function App() {
       if (data.preview) setPreview(data.preview)
       await loadCart()
     } catch (e) {
+      notify('error', authErrorMessage(e))
       setMessages(prev => [...prev, {
         role: 'assistant',
-        text: e instanceof Error ? `Sorry, something went wrong: ${e.message}` : 'Chat request failed.',
+        text: `Sorry, something went wrong: ${authErrorMessage(e)}`,
       }])
     } finally {
       setBusy(false)
@@ -247,7 +376,7 @@ export default function App() {
 
   const confirmOrder = async () => {
   if (!preview?.confirmationId) {
-    setNotice('Order confirmation ID is missing. Please review your cart again.')
+    notify('warning', 'Order confirmation is missing. Please review your cart again.')
     return
   }
 
@@ -268,9 +397,9 @@ export default function App() {
 
     setPreview(null)
     await loadCart()
-    setNotice('Order placed successfully!')
+    notify('success', 'Order placed successfully.')
   } catch (e) {
-    setNotice(e instanceof Error ? e.message : 'Could not place order')
+    notify('error', authErrorMessage(e))
   } finally {
     setBusy(false)
   }
@@ -285,7 +414,7 @@ export default function App() {
       }, token)
       setPreview(data)
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : 'Could not create preview')
+      notify('error', authErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -316,60 +445,167 @@ export default function App() {
           <div className="auth-foot">MADE FOR YOUR CRAVINGS · POWERED BY GENIE AI</div>
         </div>
         <div className="auth-form-side">
-          <form className="auth-card" onSubmit={submitAuth}>
+          <form className="auth-card" onSubmit={verificationEmail ? verifyEmail : submitAuth} noValidate>
             <div className="mobile-brand brand"><span className="brand-icon">✳</span> twiggy<span>genie</span></div>
             <div className="eyebrow">WELCOME TO YOUR TABLE</div>
-            <h2>{authMode === 'login' ? 'Welcome back' : 'Create your account'}</h2>
-           <p className="muted">
-  {authMode === 'login'
-    ? "Sign in and let's find something delicious."
-    : 'A few details and your food journey begins.'}
-</p>
-{authMode === 'register' && (
-              <>
-                <label>Your name</label>
-                <input required value={authForm.name} onChange={e => setAuthForm({ ...authForm, name: e.target.value })} placeholder="Your name" />
-              </>
-            )}
-            <label>Email address</label>
-            <input required type="email" value={authForm.email} onChange={e => setAuthForm({ ...authForm, email: e.target.value })} placeholder="you@example.com" />
-            <label>Password</label>
-            <div className="password-field">
-              <input required type={showPassword ? 'text' : 'password'} minLength={authMode === 'register' ? 10 : 1} value={authForm.password} onChange={e => setAuthForm({ ...authForm, password: e.target.value })} placeholder="Enter your password" />
-              <button
-                type="button"
-                className="password-toggle"
-                onClick={() => setShowPassword(value => !value)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                aria-pressed={showPassword}
-              >
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-            {authMode === 'register' && (
-              <>
-                <label>City</label>
-                <input required value={authForm.city} onChange={e => setAuthForm({ ...authForm, city: e.target.value })} placeholder="Bengaluru" />
-                <label>Food preference</label>
-                <select value={authForm.dietaryPreference} onChange={e => setAuthForm({ ...authForm, dietaryPreference: e.target.value })}>
-                  <option value="veg">Vegetarian</option>
-                  <option value="jain">Jain</option>
-                  <option value="eggetarian">Eggetarian</option>
-                  <option value="nonveg">Non-vegetarian</option>
-                </select>
-              </>
-            )}
-            {authError && <div className="error-note">{authError}</div>}
-            <button className="primary-btn auth-submit" disabled={authLoading}>
-              {authLoading ? <LoaderCircle className="spin" size={18} /> : null}
-              {authMode === 'login' ? 'Sign in' : 'Create account'} <ChevronRight size={18} />
-            </button>
-            <p className="switch-auth">
-              {authMode === 'login' ? "New to Twiggy Genie?" : 'Already have an account?'}
-              <button type="button" onClick={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setAuthError(''); setShowPassword(false) }}>
-                {authMode === 'login' ? 'Create account' : 'Sign in'}
-              </button>
+            <h2>{verificationEmail ? 'Verify your email' : authMode === 'login' ? 'Welcome back' : 'Create your account'}</h2>
+            <p className="muted">
+              {verificationEmail
+                ? `Enter the 6-digit code sent to ${verificationEmail}.`
+                : authMode === 'login'
+                  ? "Sign in and let's find something delicious."
+                  : 'A few details and your food journey begins.'}
             </p>
+            {verificationEmail ? (
+              <>
+                <label htmlFor="verification-code">Verification code</label>
+                <input
+                  id="verification-code"
+                  required
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={verificationCode}
+                  onChange={e => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="6-digit code"
+                  aria-invalid={Boolean(authError)}
+                />
+                {authError && <div className="error-note" role="alert">{authError}</div>}
+                <button className="primary-btn auth-submit" disabled={verificationLoading}>
+                  {verificationLoading ? <LoaderCircle className="spin" size={18} /> : null}
+                  Verify email <ChevronRight size={18} />
+                </button>
+                <div className="verification-actions">
+                  <button type="button" onClick={resendVerification} disabled={resendLoading}>
+                    {resendLoading ? 'Sending…' : 'Resend code'}
+                  </button>
+                  <button type="button" onClick={() => {
+                    setVerificationEmail('')
+                    setVerificationCode('')
+                    setAuthMode('login')
+                    setAuthError('')
+                  }}>
+                    Use another email
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                {authMode === 'register' && (
+                  <>
+                    <label htmlFor="auth-name">Your name</label>
+                    <input
+                      id="auth-name"
+                      required
+                      value={authForm.name}
+                      onChange={e => {
+                        setAuthForm({ ...authForm, name: e.target.value })
+                        setFieldErrors(errors => ({ ...errors, name: '' }))
+                      }}
+                      placeholder="Your name"
+                      aria-invalid={Boolean(fieldErrors.name)}
+                    />
+                    {fieldErrors.name && <p className="field-error">{fieldErrors.name}</p>}
+                  </>
+                )}
+                <label htmlFor="auth-email">Email address</label>
+                <input
+                  id="auth-email"
+                  required
+                  type="email"
+                  value={authForm.email}
+                  onChange={e => {
+                    setAuthForm({ ...authForm, email: e.target.value })
+                    setFieldErrors(errors => ({ ...errors, email: '' }))
+                  }}
+                  placeholder="you@example.com"
+                  aria-invalid={Boolean(fieldErrors.email)}
+                />
+                {fieldErrors.email && <p className="field-error">{fieldErrors.email}</p>}
+                <label htmlFor="auth-password">Password</label>
+                <div className="password-field">
+                  <input
+                    id="auth-password"
+                    required
+                    type={showPassword ? 'text' : 'password'}
+                    minLength={authMode === 'register' ? 8 : 1}
+                    value={authForm.password}
+                    onChange={e => {
+                      setAuthForm({ ...authForm, password: e.target.value })
+                      setFieldErrors(errors => ({ ...errors, password: '' }))
+                    }}
+                    placeholder="Enter your password"
+                    aria-invalid={Boolean(fieldErrors.password)}
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    onClick={() => setShowPassword(value => !value)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
+                  >
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+                {authMode === 'register' && <p className="password-hint">At least 8 characters, including uppercase and lowercase letters, a number, and a special character.</p>}
+                {fieldErrors.password && <p className="field-error">{fieldErrors.password}</p>}
+                {authMode === 'register' && (
+                  <>
+                    <label htmlFor="auth-confirm-password">Confirm password</label>
+                    <input
+                      id="auth-confirm-password"
+                      required
+                      type="password"
+                      value={confirmPassword}
+                      onChange={e => {
+                        setConfirmPassword(e.target.value)
+                        setFieldErrors(errors => ({ ...errors, confirmPassword: '' }))
+                      }}
+                      placeholder="Re-enter your password"
+                      aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                    />
+                    {fieldErrors.confirmPassword && <p className="field-error">{fieldErrors.confirmPassword}</p>}
+                    <label htmlFor="auth-city">City</label>
+                    <input
+                      id="auth-city"
+                      required
+                      value={authForm.city}
+                      onChange={e => {
+                        setAuthForm({ ...authForm, city: e.target.value })
+                        setFieldErrors(errors => ({ ...errors, city: '' }))
+                      }}
+                      placeholder="Bengaluru"
+                      aria-invalid={Boolean(fieldErrors.city)}
+                    />
+                    {fieldErrors.city && <p className="field-error">{fieldErrors.city}</p>}
+                    <label htmlFor="auth-diet">Food preference</label>
+                    <select id="auth-diet" value={authForm.dietaryPreference} onChange={e => setAuthForm({ ...authForm, dietaryPreference: e.target.value })}>
+                      <option value="veg">Vegetarian</option>
+                      <option value="jain">Jain</option>
+                      <option value="eggetarian">Eggetarian</option>
+                      <option value="nonveg">Non-vegetarian</option>
+                    </select>
+                  </>
+                )}
+                {authError && <div className="error-note" role="alert">{authError}</div>}
+                <button className="primary-btn auth-submit" disabled={authLoading}>
+                  {authLoading ? <LoaderCircle className="spin" size={18} /> : null}
+                  {authMode === 'login' ? 'Sign in' : 'Create account'} <ChevronRight size={18} />
+                </button>
+                <p className="switch-auth">
+                  {authMode === 'login' ? "New to Twiggy Genie?" : 'Already have an account?'}
+                  <button type="button" onClick={() => {
+                    setAuthMode(authMode === 'login' ? 'register' : 'login')
+                    setAuthError('')
+                    setFieldErrors({})
+                    setConfirmPassword('')
+                    setShowPassword(false)
+                  }}>
+                    {authMode === 'login' ? 'Create account' : 'Sign in'}
+                  </button>
+                </p>
+              </>
+            )}
           </form>
         </div>
       </main>
@@ -396,8 +632,6 @@ if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
           <div><div className="eyebrow">YOUR PERSONAL FOOD ASSISTANT</div><h2>{activeTab === 'chat' ? 'What are we craving today?' : activeTab === 'restaurants' ? 'Explore restaurants' : 'Your orders'}</h2></div>
           <div className="top-user"><span className="online-dot" /> Genie is online <div className="avatar">{user.name?.charAt(0).toUpperCase() || 'G'}</div></div>
         </header>
-
-        {notice && <div className="notice" onClick={() => setNotice('')}>{notice} <span>×</span></div>}
 
         {activeTab === 'chat' && (
           <div className="chat-layout">
@@ -482,6 +716,7 @@ if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
 
 
 function Orders({ token }: { token: string }) {
+  const { notify } = useToast()
   const [orders, setOrders] = useState<any[]>([])
   const [selectedOrder, setSelectedOrder] = useState<any>(null)
   const [loading, setLoading] = useState(false)
@@ -490,8 +725,12 @@ function Orders({ token }: { token: string }) {
   useEffect(() => {
     api('/orders', {}, token)
       .then(data => setOrders(data.orders || []))
-      .catch(e => setError(e.message))
-  }, [token])
+      .catch(e => {
+        const message = authErrorMessage(e)
+        setError(message)
+        notify('error', message)
+      })
+  }, [token, notify])
 
   const viewOrder = async (orderId: string) => {
     if (!orderId) {
@@ -509,7 +748,9 @@ function Orders({ token }: { token: string }) {
       )
       setSelectedOrder(data)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load order')
+      const message = authErrorMessage(e)
+      setError(message)
+      notify('error', message)
     } finally {
       setLoading(false)
     }

@@ -5,7 +5,7 @@ import { z } from "zod";
 
 export type Role = "USER" | "ADMIN" | "SUPER_ADMIN";
 export interface User {
-  id: string; name: string; email: string; phone?: string; role: Role; isActive: boolean;
+  id: string; name: string; email: string; phone?: string; role: Role; isActive: boolean; emailVerified: boolean;
   dietaryPreference: "veg" | "jain" | "eggetarian" | "nonveg";
   allergens: string[]; city: string; defaultBudget?: number;
 }
@@ -26,7 +26,7 @@ const key = (secret: string) => new TextEncoder().encode(secret);
 export async function issueEvalToken(input: z.infer<typeof evalProfile>, users: Users, secret: string) {
   const user = await users.create({
     name: "Eval user", email: `eval-${randomUUID()}@eval.invalid`, role: "USER", isActive: true,
-    dietaryPreference: input.diet === "egg" ? "eggetarian" : input.diet,
+    emailVerified: true, dietaryPreference: input.diet === "egg" ? "eggetarian" : input.diet,
     allergens: input.allergens, city: input.city, defaultBudget: input.budget,
   });
   return signAccessToken(user.id, secret, "2h");
@@ -44,7 +44,7 @@ export async function userFromHeader(header: string | undefined, users: Users, s
     ({ payload: { sub } } = await jwtVerify(token, key(secret), { algorithms: ["HS256"], audience: "twiggy" }));
   } catch { return null; }
   const user = sub ? await users.findById(sub) : null;
-  return user?.isActive ? user : null;
+  return user?.isActive && user.emailVerified ? user : null;
 }
 
 export const authenticateUser = (users: Users, secret: string): RequestHandler => (req, res, next) => {

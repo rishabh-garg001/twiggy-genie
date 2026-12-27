@@ -1,6 +1,6 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
-import { accounts, loginBody, profilePatch, registerBody, tokenBody } from "./accounts";
+import { accounts, loginBody, profilePatch, registerBody, resendVerificationBody, tokenBody, verifyEmailBody } from "./accounts";
 import { authenticateUser, type User, type Users } from "./auth";
 import type { commerce } from "./commerce";
 import { CommerceError } from "./orders";
@@ -23,25 +23,38 @@ const filters = z.object({ cuisine: z.string().optional(), max_price: num.option
 const toFilters = (q: unknown) => { const f = parse(filters, q);
   return { cuisine: f.cuisine, maxPrice: f.max_price, maxEtaMinutes: f.max_eta_minutes, minSpice: f.min_spice, minRating: f.min_rating }; };
 
-/** Simple per-IP limit for sign-in routes. Per-process only; use Redis when running several copies. */
-const hits = new Map<string, number[]>();
-const limited: RequestHandler = (req, res, next) => {
-  const t = Date.now(), k = req.ip ?? "?";
-  const recent = (hits.get(k) ?? []).filter(x => t - x < 60_000).concat(t);
-  hits.set(k, recent);
-  if (recent.length > 10) return void res.status(429).json({ error: "RATE_LIMITED" });
-  next();
+/** Counters are stored in Mongo so limits are shared across API instances. */
+const rateLimit = (
+  acc: ReturnType<typeof accounts>,
+  scope: string,
+  max: number,
+  windowMs: number,
+): RequestHandler => {
+  return (req, res, next) => {
+    const key = `${scope}:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`;
+    acc.consumeRateLimit(key, max, windowMs).then(allowed => {
+      if (!allowed) return void res.status(429).json({ error: "RATE_LIMITED" });
+      next();
+    }, next);
+  };
 };
 
 export function apiRoutes(users: Users, secret: string, acc: ReturnType<typeof accounts>, shop: ReturnType<typeof commerce>) {
   const r = Router(), auth = authenticateUser(users, secret);
+  const registerLimit = rateLimit(acc, "register", 5, 15 * 60_000);
+  const loginLimit = rateLimit(acc, "login", 10, 15 * 60_000);
+  const verifyLimit = rateLimit(acc, "verify", 10, 15 * 60_000);
+  const resendLimit = rateLimit(acc, "resend", 3, 15 * 60_000);
+  const refreshLimit = rateLimit(acc, "refresh", 10, 60_000);
   const me = (res: Response) => res.locals.user as User;
   const wrap = (fn: (req: Request, res: Response) => Promise<unknown>): RequestHandler =>
     (req, res, next) => { fn(req, res).then(out => { res.json(out); }, next); };
 
-  r.post("/auth/register", limited, wrap(req => acc.register(parse(registerBody, req.body))));
-  r.post("/auth/login", limited, wrap(req => acc.login(parse(loginBody, req.body))));
-  r.post("/auth/refresh", limited, wrap(req => acc.refresh(parse(tokenBody, req.body).refreshToken)));
+  r.post("/auth/register", registerLimit, wrap(req => acc.register(parse(registerBody, req.body))));
+  r.post("/auth/login", loginLimit, wrap(req => acc.login(parse(loginBody, req.body))));
+  r.post("/auth/verify-email", verifyLimit, wrap(req => acc.verifyEmail(parse(verifyEmailBody, req.body))));
+  r.post("/auth/resend-verification", resendLimit, wrap(req => acc.resendVerification(parse(resendVerificationBody, req.body))));
+  r.post("/auth/refresh", refreshLimit, wrap(req => acc.refresh(parse(tokenBody, req.body).refreshToken)));
   r.post("/auth/logout", wrap(req => acc.logout(parse(tokenBody, req.body).refreshToken)));
   r.get("/auth/me", auth, wrap(async (_req, res) => me(res)));
   r.get("/users/me", auth, wrap(async (_req, res) => me(res)));

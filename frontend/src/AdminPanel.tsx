@@ -4,6 +4,7 @@ import {
     LayoutDashboard, Utensils, ChefHat, ShoppingBag,
     Users, LogOut, RefreshCw, ShieldCheck
 } from 'lucide-react'
+import { useToast } from './ToastContext'
 
 type Props = {
     token: string
@@ -40,6 +41,7 @@ const menuItems = [
 ]
 
 export default function AdminPanel({ token, user, onLogout }: Props) {
+    const { notify } = useToast()
     const [activeTab, setActiveTab] = useState('dashboard')
     const [stats, setStats] = useState<any>(null)
     const [restaurants, setRestaurants] = useState<any[]>([])
@@ -85,6 +87,11 @@ const [savingDish, setSavingDish] = useState(false)
     const [editingRestaurant, setEditingRestaurant] = useState<string | null>(null)
     const [showRestaurantForm, setShowRestaurantForm] = useState(false)
     const [savingRestaurant, setSavingRestaurant] = useState(false)
+    const reportError = (error: unknown, fallback: string) => {
+        const message = error instanceof Error ? error.message : fallback
+        setError(message)
+        notify('error', message)
+    }
     const loadDashboard = async () => {
         setLoading(true)
         setError('')
@@ -92,7 +99,7 @@ const [savingDish, setSavingDish] = useState(false)
             const data = await api('/dashboard', token)
             setStats(data)
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Dashboard load failed')
+            reportError(e, 'Dashboard load failed')
         } finally {
             setLoading(false)
         }
@@ -112,7 +119,7 @@ const [savingDish, setSavingDish] = useState(false)
             if (section === 'orders') setOrders(await api('/orders', token))
             if (section === 'users') setUsers(await api('/users', token))
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not load data')
+            reportError(e, 'Could not load data')
         } finally {
             setLoading(false)
         }
@@ -173,7 +180,7 @@ const [savingDish, setSavingDish] = useState(false)
             setShowRestaurantForm(false)
             await loadSection('restaurants')
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Restaurant save failed')
+            reportError(e, 'Restaurant save failed')
         } finally {
             setSavingRestaurant(false)
         }
@@ -190,7 +197,7 @@ const [savingDish, setSavingDish] = useState(false)
             setNotice('Restaurant deleted successfully')
             await loadSection('restaurants')
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Restaurant delete failed')
+            reportError(e, 'Restaurant delete failed')
         }
     }
     const openAddDish = () => {
@@ -253,7 +260,7 @@ const [savingDish, setSavingDish] = useState(false)
             setShowDishForm(false)
             await loadSection('dishes')
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Dish save failed')
+            reportError(e, 'Dish save failed')
         } finally {
             setSavingDish(false)
         }
@@ -270,7 +277,7 @@ const [savingDish, setSavingDish] = useState(false)
             setNotice('Dish deleted successfully')
             await loadSection('dishes')
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Dish delete failed')
+            reportError(e, 'Dish delete failed')
         }
     }
 
@@ -284,7 +291,7 @@ const [savingDish, setSavingDish] = useState(false)
             setNotice('Dish availability updated')
             await loadSection('dishes')
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Availability update failed')
+            reportError(e, 'Availability update failed')
         }
     }
     const updateOrder = async (id: string, status: string) => {
@@ -296,7 +303,7 @@ const [savingDish, setSavingDish] = useState(false)
             setNotice('Order status updated')
             await loadSection('orders')
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not update order')
+            reportError(e, 'Could not update order')
         }
     }
 
@@ -309,7 +316,7 @@ const [savingDish, setSavingDish] = useState(false)
             setNotice('User role updated')
             await loadSection('users')
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not update user')
+            reportError(e, 'Could not update user')
         }
     }
 
@@ -322,7 +329,7 @@ const [savingDish, setSavingDish] = useState(false)
             setNotice('User account updated')
             await loadSection('users')
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not update account')
+            reportError(e, 'Could not update account')
         }
     }
 
@@ -349,22 +356,8 @@ const [savingDish, setSavingDish] = useState(false)
     }
 
     return (
-        <div style={{
-            minHeight: '100vh',
-            display: 'flex',
-            background: '#f5f6f0',
-            color: '#202b23',
-            fontFamily: 'Inter, Arial, sans-serif',
-        }}>
-            <aside style={{
-                width: 245,
-                background: '#173b2b',
-                color: '#fff',
-                padding: 22,
-                display: 'flex',
-                flexDirection: 'column',
-                flexShrink: 0,
-            }}>
+        <div className="admin-layout">
+            <aside className="admin-sidebar">
                 <h2 style={{ margin: '8px 0 6px', fontSize: 23 }}>
                     twiggy<span style={{ color: '#b7d8a6' }}>genie</span>
                 </h2>
@@ -397,7 +390,7 @@ const [savingDish, setSavingDish] = useState(false)
                     )
                 })}
 
-                <div style={{ marginTop: 'auto' }}>
+                <div className="admin-sidebar-footer">
                     <div style={{
                         borderTop: '1px solid #496454',
                         paddingTop: 18,
@@ -426,7 +419,7 @@ const [savingDish, setSavingDish] = useState(false)
                 </div>
             </aside>
 
-            <main style={{ flex: 1, padding: '30px 35px', minWidth: 0 }}>
+            <main className="admin-content">
                 <header style={{
                     display: 'flex',
                     justifyContent: 'space-between',

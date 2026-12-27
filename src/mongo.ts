@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import mongoose, { Schema, model } from "mongoose";
 import type { User, Users } from "./auth";
 import type { Repo, MenuDish, Place } from "./commerce";
-import type { AccountStore } from "./accounts";
+import type { AccountStore, VerificationRecord } from "./accounts";
 import type { Store } from "./orders";
 import type { OrderBook, StoredOrder } from "./tracking";
 import type { Cart } from "./orders";
@@ -10,11 +11,12 @@ import { Restaurant, Dish } from "./seed";
 export const UserModel = model("User", new Schema({
   name: String, phone: String, email: { type: String, required: true, unique: true, lowercase: true, trim: true }, passwordHash: { type: String, select: false },
   role: { type: String, enum: ["USER", "ADMIN", "SUPER_ADMIN"], default: "USER" }, isActive: Boolean,
+  emailVerified: { type: Boolean, default: false },
   dietaryPreference: String, allergens: [String], city: String, defaultBudget: Number,
 }, { timestamps: true }));
 
 const toUser = (d: any): User => ({ id: String(d._id), name: d.name, email: d.email, phone: d.phone ?? undefined, role: d.role, isActive: d.isActive,
-  dietaryPreference: d.dietaryPreference, allergens: [...d.allergens], city: d.city, defaultBudget: d.defaultBudget ?? undefined });
+  emailVerified: d.emailVerified === true, dietaryPreference: d.dietaryPreference, allergens: [...(d.allergens ?? [])], city: d.city, defaultBudget: d.defaultBudget ?? undefined });
 export const users: Users = {
   async create(u) { return toUser(await UserModel.create(u)); },
   async findById(id) {
@@ -43,6 +45,18 @@ const toOrder = (d: any): StoredOrder => ({ id: d._id, userId: d.userId, restaur
 
 const RefreshModel = model("RefreshToken", new Schema({ _id: String, userId: String, expiresAt: Number,
   purgeAt: { type: Date, expires: 0 } }, { versionKey: false }));
+const EmailVerificationModel = model("EmailVerification", new Schema({
+  _id: String, userId: String, otpHash: String, expiresAt: Number, resendAfter: Number,
+  attempts: { type: Number, default: 0 }, purgeAt: { type: Date, expires: 0 },
+}, { versionKey: false }));
+const AuthRateLimitModel = model("AuthRateLimit", new Schema({
+  _id: String, count: Number, resetAt: Number, purgeAt: { type: Date, expires: 0 },
+}, { versionKey: false }));
+const toVerification = (d: any): VerificationRecord | null => {
+  if (!d || typeof d._id !== "string" || typeof d.userId !== "string" || typeof d.otpHash !== "string" ||
+      typeof d.expiresAt !== "number" || typeof d.resendAfter !== "number" || typeof d.attempts !== "number") return null;
+  return { userId: d.userId, email: d._id, otpHash: d.otpHash, expiresAt: d.expiresAt, resendAfter: d.resendAfter, attempts: d.attempts };
+};
 export const accountStore: AccountStore = {
   async findByEmail(email) {
     const d: any = await UserModel.findOne({ email }).select("+passwordHash").lean();
@@ -63,6 +77,67 @@ export const accountStore: AccountStore = {
   async consumeRefresh(hash) {
     const d: any = await RefreshModel.findByIdAndDelete(hash).lean();
     return d ? { userId: d.userId, expiresAt: d.expiresAt } : null;
+  },
+  async saveVerification(record) {
+    await EmailVerificationModel.findOneAndUpdate(
+      { _id: record.email },
+      { $set: { ...record, purgeAt: new Date(record.expiresAt + 3_600_000) } },
+      { upsert: true, new: true },
+    );
+  },
+  async findVerification(email) {
+    const d = await EmailVerificationModel.findById(email).lean();
+    return toVerification(d);
+  },
+  async replaceVerification(email, otpHash, expiresAt, resendAfter, now) {
+    const existing = await EmailVerificationModel.findOneAndUpdate(
+      { _id: email, resendAfter: { $lte: now } },
+      { $set: { otpHash, expiresAt, resendAfter, attempts: 0, purgeAt: new Date(expiresAt + 3_600_000) } },
+      { new: true },
+    ).lean();
+    return Boolean(existing);
+  },
+  async incrementVerificationAttempts(email, now) {
+    const d = await EmailVerificationModel.findOneAndUpdate(
+      { _id: email, expiresAt: { $gt: now }, attempts: { $lt: 5 } },
+      { $inc: { attempts: 1 } },
+      { new: true },
+    ).lean();
+    return toVerification(d);
+  },
+  async markEmailVerified(userId) {
+    const result = await UserModel.updateOne(
+      { _id: userId, $or: [{ emailVerified: false }, { emailVerified: { $exists: false } }] },
+      { $set: { emailVerified: true } },
+    );
+    return result.modifiedCount === 1;
+  },
+  async deleteVerification(email) { await EmailVerificationModel.deleteOne({ _id: email }); },
+  async consumeRateLimit(key, max, windowMs, now) {
+    const id = createHash("sha256").update(key).digest("hex");
+    const active = await AuthRateLimitModel.findOneAndUpdate(
+      { _id: id, resetAt: { $gt: now }, count: { $lt: max } },
+      { $inc: { count: 1 } },
+      { new: true },
+    ).lean();
+    if (active) return true;
+
+    try {
+      const reset = await AuthRateLimitModel.findOneAndUpdate(
+        { _id: id, resetAt: { $lte: now } },
+        { $set: { count: 1, resetAt: now + windowMs, purgeAt: new Date(now + windowMs + 60_000) } },
+        { upsert: true, new: true },
+      ).lean();
+      return Boolean(reset);
+    } catch (error) {
+      if ((error as { code?: number })?.code !== 11000) throw error;
+      const raced = await AuthRateLimitModel.findOneAndUpdate(
+        { _id: id, resetAt: { $gt: now }, count: { $lt: max } },
+        { $inc: { count: 1 } },
+        { new: true },
+      ).lean();
+      return Boolean(raced);
+    }
   },
 };
 
