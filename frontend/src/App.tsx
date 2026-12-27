@@ -80,7 +80,7 @@ export default function App() {
   const [menu, setMenu] = useState<Dish[]>([])
   const [cart, setCart] = useState<Cart | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([
-    { role: 'assistant', text: "Hey! I'm Genie, your food-ordering assistant. ✨\nTell me what you're craving, your budget, and any dietary preferences. I'll help you find the perfect meal!" }
+    { role: 'assistant', text: "Hey! I'm Genie, your food-ordering assistant. 🍜\nTell me what you're craving, your budget, and any dietary preferences. I'll help you find the perfect meal!" }
   ])
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -292,7 +292,7 @@ export default function App() {
 
   const cartItems = cart?.items || []
   const totalItems = cartItems.reduce((sum: number, item: any) => sum + (item.quantity || 1), 0)
-  const formatMoney = (n: any) => `â‚¹${Number(n || 0).toLocaleString('en-IN')}`
+  const formatMoney = (n: any) => `₹${Number(n || 0).toLocaleString('en-IN')}`
 
   if (!token || !user) {
     return (
@@ -307,16 +307,16 @@ export default function App() {
               <div className="orbit orbit-one" />
               <div className="orbit orbit-two" />
               <span className="food-emoji">🍜</span>
-              <span className="float-food f1">ðŸ¥‘</span>
-              <span className="float-food f2">ðŸ¥Ÿ</span>
-              <span className="float-food f3">ðŸ“</span>
+              <span className="float-food f1">🥑</span>
+              <span className="float-food f2">🥟</span>
+              <span className="float-food f3">🍓</span>
             </div>
           </div>
-          <div className="auth-foot">MADE FOR YOUR CRAVINGS Â· POWERED BY GENIE AI</div>
+          <div className="auth-foot">MADE FOR YOUR CRAVINGS · POWERED BY GENIE AI</div>
         </div>
         <div className="auth-form-side">
           <form className="auth-card" onSubmit={submitAuth}>
-            <div className="mobile-brand brand"><span className="brand-icon">âœ³</span> twiggy<span>genie</span></div>
+            <div className="mobile-brand brand"><span className="brand-icon">✳</span> twiggy<span>genie</span></div>
             <div className="eyebrow">WELCOME TO YOUR TABLE</div>
             <h2>{authMode === 'login' ? 'Welcome back' : 'Create your account'}</h2>
            <p className="muted">
@@ -369,7 +369,7 @@ if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-icon">âœ³</span> twiggy<span>genie</span></div>
+        <div className="brand"><span className="brand-icon">✳</span> twiggy<span>genie</span></div>
         <button className={`side-link ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}><MessageSquare size={18} /> AI Assistant</button>
         <button className={`side-link ${activeTab === 'restaurants' ? 'active' : ''}`} onClick={() => { setActiveTab('restaurants'); setSelectedRestaurant(null); loadRestaurants() }}><Utensils size={18} /> Restaurants</button>
         <button className={`side-link ${activeTab === 'orders' ? 'active' : ''}`} onClick={() => setActiveTab('orders')}><ShoppingBag size={18} /> Orders</button>
@@ -406,9 +406,9 @@ if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
 </div>
                       {(m.trace?.length ?? 0) > 0 && (
   <details className="tool-trace">
-    <summary>âš™ {m.trace?.length ?? 0} tool actions</summary>
+    <summary>⚙️ {m.trace?.length ?? 0} tool actions</summary>
     {m.trace?.map((t: any, j: number) => (
-      <div key={j}>{t.name || t.tool || 'Tool'} Â· completed</div>
+      <div key={j}>{t.name || t.tool || 'Tool'} · completed</div>
     ))}
   </details>
 )}
@@ -418,7 +418,7 @@ if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
                 {busy && <div className="typing"><span /><span /><span /> Genie is thinking</div>}
               </div>
               <div className="suggestions">
-                {['Find veg food under â‚¹300', 'Something spicy', 'Show restaurants near me'].map(s => <button key={s} onClick={() => setMessage(s)}>{s}</button>)}
+                {['Find veg food under ₹300', 'Something spicy', 'Show restaurants near me'].map(s => <button key={s} onClick={() => setMessage(s)}>{s}</button>)}
               </div>
               <form className="chat-composer" onSubmit={sendMessage}>
                 <input value={message} onChange={e => setMessage(e.target.value)} placeholder="Ask Genie for anything delicious..." />
@@ -447,7 +447,7 @@ if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
           <section className="browse-section">
             {selectedRestaurant ? (
               <>
-                <button className="back-link" onClick={() => setSelectedRestaurant(null)}>â† All restaurants</button>
+                <button className="back-link" onClick={() => setSelectedRestaurant(null)}>← All restaurants</button>
                 <div className="section-title"><div><div className="eyebrow">THE MENU</div><h2>{selectedRestaurant.name}</h2><p>{selectedRestaurant.cuisine} · {selectedRestaurant.rating || '—'} ★</p></div></div>
                 <div className="dish-grid">{menu.map(d => <div className="dish-card" key={d.id}><div className="dish-art">🍛</div><div className="dish-info"><span className="veg-tag">• {d.veg_type || 'Dish'}</span><h3>{d.name}</h3><div className="dish-bottom"><b>{formatMoney(d.price)}</b><button onClick={() => addDish(d)}><Plus size={16} /> Add</button></div></div></div>)}</div>
               </>
@@ -516,13 +516,13 @@ function Orders({ token }: { token: string }) {
             className="back-link"
             onClick={() => setSelectedOrder(null)}
           >
-            â† Back to orders
+            ← Back to orders
           </button>
 
           <h3>Order Details</h3>
           <p><b>Order ID:</b> {selectedOrder.orderId}</p>
           <p><b>Status:</b> {selectedOrder.status}</p>
-          <p><b>Total:</b> â‚¹{selectedOrder.total}</p>
+          <p><b>Total:</b> ₹{selectedOrder.total}</p>
           <p><b>ETA:</b> {selectedOrder.etaMinutes ?? '—'} minutes</p>
 
           <h4>Order History</h4>
@@ -548,7 +548,7 @@ function Orders({ token }: { token: string }) {
             <p>{o.status || 'Order placed'}</p>
           </div>
           <b>₹{o.total ?? '—'}</b>
-          <span>View details â†’</span>
+          <span>View details →</span>
         </button>
       ))}
 
