@@ -59,6 +59,10 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .auth-card label { display: block; font-size: 12px; font-weight: 700; margin: 17px 0 7px; }
 .auth-card input,.auth-card select { width: 100%; height: 47px; border: 1px solid #e5e8df; border-radius: 10px; padding: 0 13px; outline: none; background: #fff; color: var(--ink); }
 .auth-card input:focus,.auth-card select:focus { border-color: #709879; box-shadow: 0 0 0 3px #285b4312; }
+.password-field { position: relative; width: 100%; }
+.password-field input { display: block; box-sizing: border-box; padding-right: 44px; }
+.password-toggle { position: absolute; z-index: 1; right: 9px; top: 9px; width: 29px; height: 29px; border: 0; background: #fff; color: #84916f; display: grid; place-items: center; padding: 0; cursor: pointer; }
+.password-toggle:hover { color: #285b43; }
 .primary-btn { background: var(--green); color: white; border: 0; border-radius: 10px; padding: 13px 17px; display: inline-flex; align-items: center; justify-content: center; gap: 9px; font-weight: 700; transition: .2s; }
 .primary-btn:hover { background: var(--green-dark); transform: translateY(-1px); }
 .auth-submit { width: 100%; margin-top: 24px; height: 49px; }
