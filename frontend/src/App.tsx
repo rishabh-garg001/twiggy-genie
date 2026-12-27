@@ -17,8 +17,9 @@ type UserData = {
   dietaryPreference?: string
   role?: 'USER' | 'ADMIN' | 'SUPER_ADMIN'
 }
+const API_BASE = import.meta.env.VITE_API_URL || ''
 const api = async (path: string, options: RequestInit = {}, token?: string) => {
-  const response = await fetch(`/api/v1${path}`, {
+  const response = await fetch(`${API_BASE}/api/v1${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',

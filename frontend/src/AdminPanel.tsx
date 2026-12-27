@@ -14,9 +14,10 @@ type Props = {
     }
     onLogout: () => void | Promise<void>
 }
+const API_BASE = import.meta.env.VITE_API_URL || ''
 
 const api = async (path: string, token: string, options: RequestInit = {}) => {
-    const response = await fetch(`/api/v1/admin${path}`, {
+    const response = await fetch(`${API_BASE}/api/v1/admin${path}`, {
         ...options,
         headers: {
             'Content-Type': 'application/json',
