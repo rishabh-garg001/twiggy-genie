@@ -78,3 +78,45 @@ it("runs signup to order, with per-user isolation", async () => {
   expect((await request(app).post("/api/v1/auth/verify-email").send({ email: "c@x.com", otp: sentOtps.get("c@x.com") })).body).toEqual({ verified: true });
   expect((await request(app).post("/api/v1/auth/resend-verification").send({ email: "c@x.com" })).status).toBe(429);
 });
+
+it("keeps failed email registrations unverified and recoverable through resend", async () => {
+  let failDelivery = true;
+  let deliveredOtp = "";
+  let failedAttemptOtp = "";
+  const retryableAccounts = accounts(accountStore, users, secret, () => currentTime, {
+    async sendVerificationEmail(_to, otp) {
+      if (failDelivery) {
+        failedAttemptOtp = otp;
+        throw Object.assign(new Error("SMTP credentials must not be returned"), { code: "EAUTH" });
+      }
+      deliveredOtp = otp;
+    },
+  });
+  const retryableApp = createApp(users, secret, {
+    accounts: retryableAccounts,
+    shop: commerce(repo, () => currentTime),
+  });
+  const email = "mail-failure@example.com";
+  const headers = { "X-Forwarded-For": "203.0.113.44" };
+
+  const failed = await request(retryableApp).post("/api/v1/auth/register").set(headers).send(body(email));
+  expect(failed.status).toBe(503);
+  expect(failed.body).toEqual({ error: "EMAIL_DELIVERY_FAILED" });
+
+  const pending = await accountStore.findByEmail(email);
+  expect(pending?.user.emailVerified).toBe(false);
+  const storedVerification = await accountStore.findVerification(email);
+  expect(storedVerification).toMatchObject({ userId: pending?.user.id });
+  expect(storedVerification?.otpHash).not.toBe(failedAttemptOtp);
+  expect((await request(retryableApp).post("/api/v1/auth/login").set(headers).send({
+    email, password: "CorrectHorse1!",
+  })).body.error).toBe("EMAIL_NOT_VERIFIED");
+
+  currentTime += 60_001;
+  failDelivery = false;
+  const resent = await request(retryableApp).post("/api/v1/auth/resend-verification").set(headers).send({ email });
+  expect(resent.body).toEqual({ sent: true });
+  expect((await request(retryableApp).post("/api/v1/auth/verify-email").set(headers).send({
+    email, otp: deliveredOtp,
+  })).body).toEqual({ verified: true });
+});
