@@ -6,12 +6,28 @@ import type { commerce } from "./commerce";
 import { CommerceError } from "./orders";
 import { apiRoutes } from "./routes";
 import { adminRoutes } from "./admin-routes";
+import cors from "cors";
 const STATUS: Record<string, number> = { INVALID_REQUEST: 400, INVALID_CREDENTIALS: 401, INVALID_REFRESH: 401,
   FORBIDDEN: 403, EMAIL_TAKEN: 409, CART_CONFLICT: 409, CONFIRMATION_USED: 409 };
 
 export function createApp(users: Users, secret: string, extra?: { accounts: ReturnType<typeof accounts>; shop: ReturnType<typeof commerce> }) {
   if (secret.length < 32) throw new Error("JWT_SECRET must be at least 32 characters");
   const app = express();
+    const allowedOrigins = [
+    "https://twiggy-genie-navy-one.vercel.app",
+    "http://localhost:5173"
+  ];
+
+  app.use(cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error("Not allowed by CORS"));
+      }
+    },
+    credentials: true
+  }));
   app.disable("x-powered-by");
   app.use(express.json({ limit: "10kb" }));
   app.get("/health", (_req, res) => { res.json({ status: "ok" }); });
