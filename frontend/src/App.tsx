@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import {
   Bot, Send, ShoppingBag, Plus, Utensils,
   LogOut, MessageSquare, LoaderCircle, CheckCircle2,
-  MapPin, Sparkles, RefreshCw, ChevronRight
+  MapPin, Sparkles, RefreshCw, ChevronRight, Eye, EyeOff
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -74,6 +74,7 @@ export default function App() {
   })
   const [authLoading, setAuthLoading] = useState(false)
   const [authError, setAuthError] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
 
   const [restaurants, setRestaurants] = useState<Restaurant[]>([])
   const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null)
@@ -333,7 +334,18 @@ export default function App() {
             <label>Email address</label>
             <input required type="email" value={authForm.email} onChange={e => setAuthForm({ ...authForm, email: e.target.value })} placeholder="you@example.com" />
             <label>Password</label>
-            <input required type="password" minLength={authMode === 'register' ? 10 : 1} value={authForm.password} onChange={e => setAuthForm({ ...authForm, password: e.target.value })} placeholder="Enter your password" />
+            <div className="password-field">
+              <input required type={showPassword ? 'text' : 'password'} minLength={authMode === 'register' ? 10 : 1} value={authForm.password} onChange={e => setAuthForm({ ...authForm, password: e.target.value })} placeholder="Enter your password" />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword(value => !value)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
             {authMode === 'register' && (
               <>
                 <label>City</label>
@@ -354,7 +366,7 @@ export default function App() {
             </button>
             <p className="switch-auth">
               {authMode === 'login' ? "New to Twiggy Genie?" : 'Already have an account?'}
-              <button type="button" onClick={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setAuthError('') }}>
+              <button type="button" onClick={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setAuthError(''); setShowPassword(false) }}>
                 {authMode === 'login' ? 'Create account' : 'Sign in'}
               </button>
             </p>
