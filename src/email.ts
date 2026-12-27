@@ -3,12 +3,14 @@ import type { SendMailOptions } from "nodemailer";
 import type { VerificationEmailSender } from "./accounts";
 
 type MailEnvironment = {
+  EMAIL_PROVIDER?: string;
   SMTP_HOST?: string;
   SMTP_PORT?: string;
   SMTP_SECURE?: string;
   SMTP_USER?: string;
   SMTP_PASS?: string;
   EMAIL_FROM?: string;
+  RESEND_API_KEY?: string;
 };
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({
@@ -28,6 +30,7 @@ export type SmtpOptions = {
 
 type EmailSenderDependencies = {
   createTransport?: (options: SmtpOptions) => { sendMail(message: SendMailOptions): Promise<unknown> };
+  fetch?: typeof fetch;
   logError?: (message: string, diagnostics: Record<string, string | number | undefined>) => void;
 };
 
@@ -62,38 +65,56 @@ export function createVerificationEmailSender(
   env: MailEnvironment = process.env,
   dependencies: EmailSenderDependencies = {},
 ): VerificationEmailSender {
-  const { SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, EMAIL_FROM } = env;
-  const port = Number(SMTP_PORT);
-  if (!SMTP_HOST || !Number.isInteger(port) || port < 1 || port > 65535 ||
-      !["true", "false"].includes((SMTP_SECURE ?? "").trim().toLowerCase()) ||
-      !SMTP_USER || !SMTP_PASS || !EMAIL_FROM) {
-    throw new Error("SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, and EMAIL_FROM must be configured");
-  }
-
-  const secure = SMTP_SECURE!.trim().toLowerCase() === "true";
-  const transportOptions: SmtpOptions = {
-    host: SMTP_HOST,
-    port,
-    secure,
-    requireTLS: !secure,
-    auth: { user: SMTP_USER, pass: SMTP_PASS },
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 15_000,
-  };
-  const transporter = (dependencies.createTransport ?? nodemailer.createTransport)(transportOptions);
+  const { SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, EMAIL_FROM, RESEND_API_KEY } = env;
+  const provider = (env.EMAIL_PROVIDER ?? "smtp").trim().toLowerCase();
   const logError = dependencies.logError ?? ((message, diagnostics) => console.error(message, diagnostics));
+  const senderAddress = EMAIL_FROM;
+  let transporter: ReturnType<NonNullable<EmailSenderDependencies["createTransport"]>> | undefined;
+  let smtpSecrets: string[] = [];
+
+  if (!senderAddress) throw new Error("EMAIL_FROM must be configured");
+  if (provider === "smtp") {
+    const port = Number(SMTP_PORT);
+    const smtpHost = SMTP_HOST;
+    const smtpUser = SMTP_USER;
+    const smtpPass = SMTP_PASS;
+    if (!smtpHost || !Number.isInteger(port) || port < 1 || port > 65535 ||
+        !["true", "false"].includes((SMTP_SECURE ?? "").trim().toLowerCase()) ||
+        !smtpUser || !smtpPass) {
+      throw new Error("SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, and SMTP_PASS must be configured when EMAIL_PROVIDER=smtp");
+    }
+
+    smtpSecrets = [
+      smtpUser,
+      smtpPass,
+      Buffer.from(smtpUser).toString("base64"),
+      Buffer.from(smtpPass).toString("base64"),
+      Buffer.from(`\0${smtpUser}\0${smtpPass}`).toString("base64"),
+    ];
+    const secure = SMTP_SECURE!.trim().toLowerCase() === "true";
+    const transportOptions: SmtpOptions = {
+      host: smtpHost,
+      port,
+      secure,
+      requireTLS: !secure,
+      auth: { user: smtpUser, pass: smtpPass },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+    };
+    transporter = (dependencies.createTransport ?? nodemailer.createTransport)(transportOptions);
+  } else if (provider === "resend") {
+    if (!RESEND_API_KEY) throw new Error("RESEND_API_KEY must be configured when EMAIL_PROVIDER=resend");
+  } else {
+    throw new Error("EMAIL_PROVIDER must be either smtp or resend");
+  }
 
   return {
     async sendVerificationEmail(to, otp) {
       const code = escapeHtml(otp);
-      try {
-        await transporter.sendMail({
-          from: EMAIL_FROM,
-          to,
-          subject: "Verify your Twiggy Genie email",
-          text: `Your Twiggy Genie verification code is ${otp}. It expires in 5 minutes. If you did not create an account, you can ignore this email.`,
-          html: `<!doctype html>
+      const subject = "Verify your Twiggy Genie email";
+      const text = `Your Twiggy Genie verification code is ${otp}. It expires in 5 minutes. If you did not create an account, you can ignore this email.`;
+      const html = `<!doctype html>
 <html lang="en">
   <body style="margin:0;background:#f5f6f0;font-family:Arial,sans-serif;color:#202b23">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:32px 12px">
@@ -111,15 +132,57 @@ export function createVerificationEmailSender(
       </td></tr>
     </table>
   </body>
-</html>`,
+</html>`;
+
+      if (provider === "resend") {
+        const resendApiKey = RESEND_API_KEY;
+        if (!resendApiKey) throw new Error("RESEND_API_KEY must be configured when EMAIL_PROVIDER=resend");
+        const secrets = [resendApiKey, to, otp];
+        let response: Response;
+        try {
+          response = await (dependencies.fetch ?? globalThis.fetch)("https://api.resend.com/emails", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${resendApiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ from: senderAddress, to: [to], subject, text, html }),
+            signal: AbortSignal.timeout(10_000),
+          });
+        } catch (error) {
+          const details = error as { code?: unknown; command?: unknown; responseCode?: unknown; response?: unknown } | null;
+          logError("Resend verification email delivery failed", {
+            code: diagnosticText(details?.code, secrets),
+            command: diagnosticText(details?.command, secrets),
+            responseCode: typeof details?.responseCode === "number" ? details.responseCode : undefined,
+            response: diagnosticText(details?.response, secrets),
+          });
+          throw error;
+        }
+        if (!response.ok) {
+          logError("Resend verification email delivery failed", {
+            code: "RESEND_HTTP_ERROR",
+            command: "POST /emails",
+            responseCode: response.status,
+            response: undefined,
+          });
+          throw new Error(`Resend email delivery failed with HTTP ${response.status}`);
+        }
+        return;
+      }
+
+      try {
+        if (!transporter) throw new Error("SMTP transport is unavailable");
+        await transporter.sendMail({
+          from: senderAddress,
+          to,
+          subject,
+          text,
+          html,
         });
       } catch (error) {
         logSmtpFailure(error, [
-          SMTP_USER,
-          SMTP_PASS,
-          Buffer.from(SMTP_USER).toString("base64"),
-          Buffer.from(SMTP_PASS).toString("base64"),
-          Buffer.from(`\0${SMTP_USER}\0${SMTP_PASS}`).toString("base64"),
+          ...smtpSecrets,
           to,
           otp,
         ], logError);

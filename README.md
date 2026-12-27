@@ -57,7 +57,7 @@ All tools operate using the authenticated user's identity and enforce server-sid
 - npm.
 - A reachable MongoDB deployment.
 - Gemini API access for the chat route.
-- SMTP credentials for registration verification emails.
+- SMTP credentials or a Resend API key and verified sender domain for registration verification emails.
 
 Install root/backend and frontend dependencies:
 
@@ -81,11 +81,16 @@ The backend environment template is [.env.example](./.env.example). Fill in the 
 | `GEMINI_API_KEY` | API chat route and standalone chat script | Gemini API key; required when the API mounts chat routes |
 | `GEMINI_MODEL` | Gemini integration | Model name; defaults to `gemini-3.8-flash` |
 | `MCP_URL` | API chat route and standalone chat script | MCP endpoint; defaults to `http://localhost:4001/mcp` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | API | SMTP server, transport security, credentials, and sender for verification mail |
+| `EMAIL_PROVIDER` | API | `smtp` (default) or `resend` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | API when `EMAIL_PROVIDER=smtp` | SMTP server, transport security, and credentials |
+| `RESEND_API_KEY` | API when `EMAIL_PROVIDER=resend` | Resend API key; sent over HTTPS |
+| `EMAIL_FROM` | API | Sender address; must be authorized by the selected provider |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | `npm run make-admin` | Credentials used to create/update the initial `SUPER_ADMIN` |
 | `VITE_API_URL` | Frontend build/runtime | Optional API base URL. It is not in `.env.example`; an empty value uses relative `/api/v1` URLs. |
 
-For Gmail SMTP, use `smtp.gmail.com`, port `587`, `SMTP_SECURE=false`, a full Gmail address for `SMTP_USER`, and a Google App Password for `SMTP_PASS`. The sender must be that account or a provider-authorized alias. Port `465` uses `SMTP_SECURE=true`.
+For Gmail SMTP, set `EMAIL_PROVIDER=smtp`, use `smtp.gmail.com`, port `587`, `SMTP_SECURE=false`, a full Gmail address for `SMTP_USER`, and a Google App Password for `SMTP_PASS`. The sender must be that account or a provider-authorized alias. Port `465` uses `SMTP_SECURE=true`.
+
+For a host that blocks SMTP egress (including [Render Free web services](https://render.com/docs/free#other-limitations)), use the Resend HTTPS API instead: set `EMAIL_PROVIDER=resend`, configure `RESEND_API_KEY`, and set `EMAIL_FROM` to an address on a domain verified with Resend. SMTP variables are not used in this mode.
 
 ### Run the API, MCP server, and frontend
 
@@ -187,7 +192,7 @@ The backend Vitest suite imports chat routes, which require `GEMINI_API_KEY` to 
 ## Current status and limitations
 
 - **Implemented:** customer registration/login, email verification, profile-aware food search, cart, order preview/placement/history/cancellation, AI chat, MCP tools, admin management, and seeded data.
-- **Email delivery:** SMTP configuration and redacted Nodemailer diagnostics are implemented. Actual delivery depends on valid provider credentials and sender authorization. Production has returned `EMAIL_DELIVERY_FAILED` (HTTP 503); without a live SMTP response from the deployed environment, successful delivery is not confirmed. Failed registrations remain unverified and can use the resend flow.
+- **Email delivery:** SMTP and Resend HTTPS API delivery are supported. SMTP failures are logged with redacted diagnostics; Resend failures log only safe status diagnostics. Actual delivery depends on provider credentials and sender authorization. Production has returned `EMAIL_DELIVERY_FAILED` (HTTP 503) with an SMTP connection timeout; successful delivery is not confirmed until configured and tested in the deployment. If deployed on Render Free, use Resend because that plan blocks outbound SMTP ports. Failed registrations remain unverified and can use the resend flow.
 - **Deployment configuration:** the repository has no Render blueprint or configured backend service URL. The API defaults to port `4000`; the MCP server defaults to `4001`.
 - **Frontend origin:** the API CORS allowlist currently contains `https://twiggy-genie-navy-one.vercel.app` and `http://localhost:5173`. Other production domains need corresponding server configuration.
 - **Order progression:** the worker simulates status advancement; there is no real fulfillment integration.

@@ -74,7 +74,7 @@ Mongoose models persist user, restaurant, dish, cart, confirmation, order, refre
 
 1. `POST /api/v1/auth/register` validates name, email, password complexity, and profile fields. Passwords are hashed with bcrypt.
 2. A new `User` is created with `emailVerified: false`. A cryptographically generated six-digit code is HMAC-hashed with `JWT_SECRET` and stored in `EmailVerification` with a five-minute expiry.
-3. Nodemailer sends the code through configured SMTP. The API response does not contain the code. Failures return the generic `EMAIL_DELIVERY_FAILED` response; the pending account remains unverified and can use the resend endpoint.
+3. The configured email provider sends the code through SMTP (`EMAIL_PROVIDER=smtp`, the default) or the Resend HTTPS API (`EMAIL_PROVIDER=resend`). The API response does not contain the code. Failures return the generic `EMAIL_DELIVERY_FAILED` response; the pending account remains unverified and can use the resend endpoint.
 4. `POST /api/v1/auth/verify-email` validates the code, expiry, and attempt count, marks the user verified, and deletes the verification record.
 5. `POST /api/v1/auth/login` checks bcrypt credentials and requires an active, verified account before issuing JWT access and refresh tokens.
 6. Authenticated routes verify the JWT, reload the user, and reject users who are inactive or unverified. Refresh tokens are stored as hashes and consumed once when refreshed.
@@ -152,7 +152,7 @@ See `src/routes.ts` and `src/admin-routes.ts` for the exact admin paths and acce
 
 - JWTs use HS256 and require a signing secret of at least 32 characters. Access tokens expire after 15 minutes; refresh tokens are random, stored hashed, and single-use.
 - Passwords use bcrypt. Email verification stores an HMAC of the OTP, not the OTP itself; codes expire, are attempt-limited, and are invalidated on verification.
-- SMTP errors are translated to a generic API response. The mailer logs only SMTP diagnostic fields and redacts credentials, email addresses, and six-digit codes.
+- Email delivery errors are translated to a generic API response. SMTP diagnostics redact credentials, email addresses, and six-digit codes; Resend diagnostics record only the HTTP status or sanitized connection fields. Provider credentials stay in environment variables.
 - Zod validates backend input; registration and login reject client-supplied roles. Authorization checks run server-side.
 - User-owned cart/order operations scope reads and writes by authenticated user ID. The order confirmation is hashed, time-limited, one-use, and bound to a cart version.
 - API CORS currently allows only `https://twiggy-genie-navy-one.vercel.app` and `http://localhost:5173`; other domains require a deliberate allowlist update.
@@ -164,7 +164,7 @@ See `src/routes.ts` and `src/admin-routes.ts` for the exact admin paths and acce
 
 - Chat sessions are kept in a process-local `Map` and expire after 30 minutes of inactivity. They are not shared across multiple API instances and do not survive restarts.
 - The order worker simulates state changes; it is not real fulfillment or live location tracking.
-- SMTP behavior depends on correct deployment configuration, provider authentication, and sender authorization. The project has reported `EMAIL_DELIVERY_FAILED` in production; actual delivery is not verified by mocked tests.
+- Email delivery depends on correct provider configuration, authentication, and sender authorization. Production has reported `EMAIL_DELIVERY_FAILED` with an SMTP connection timeout; actual delivery is not verified by mocked tests. Hosts that block SMTP egress should use the Resend HTTPS API.
 - There is no backend deployment URL or Render deployment manifest in the repository. The only configured production frontend origin is the Vercel URL in the API CORS allowlist.
 - `PORT` takes precedence over `MCP_PORT` in `src/mcp-server.ts`; when running API and MCP processes from one environment, assign them different ports explicitly.
 - The in-repository CORS allowlist is static rather than environment-driven.

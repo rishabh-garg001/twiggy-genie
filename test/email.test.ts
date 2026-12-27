@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createVerificationEmailSender, type SmtpOptions } from "../src/email";
 
 const gmailEnvironment = {
+  EMAIL_PROVIDER: "smtp",
   SMTP_HOST: "smtp.gmail.com",
   SMTP_PORT: "587",
   SMTP_SECURE: "false",
@@ -77,5 +78,65 @@ describe("verification email sender", () => {
     expect(diagnostics.response).not.toContain("482913");
     expect(diagnostics.response).not.toContain("smtp-secret-password");
     expect(JSON.stringify(diagnostics)).not.toContain("private SMTP message");
+  });
+
+  it("sends verification email through Resend's HTTPS API", async () => {
+    const environment = {
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "resend-test-key",
+      EMAIL_FROM: "Twiggy Genie <verify@example.com>",
+    };
+    let request: { url: string; init?: RequestInit } | undefined;
+    const sender = createVerificationEmailSender(environment, {
+      async fetch(url, init) {
+        request = { url: String(url), init };
+        return new Response(JSON.stringify({ id: "email-id" }), { status: 200 });
+      },
+    });
+
+    await sender.sendVerificationEmail("customer@example.net", "482913");
+
+    expect(request?.url).toBe("https://api.resend.com/emails");
+    expect(new Headers(request?.init?.headers).get("Authorization")).toBe("Bearer resend-test-key");
+    expect(JSON.parse(String(request?.init?.body))).toMatchObject({
+      from: environment.EMAIL_FROM,
+      to: ["customer@example.net"],
+      subject: "Verify your Twiggy Genie email",
+      text: expect.stringContaining("482913"),
+      html: expect.stringContaining("482913"),
+    });
+  });
+
+  it("reports Resend HTTP failures without logging request data", async () => {
+    const environment = {
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "resend-test-key",
+      EMAIL_FROM: "Twiggy Genie <verify@example.com>",
+    };
+    const logError = vi.fn();
+    const sender = createVerificationEmailSender(environment, {
+      fetch: async () => new Response("private provider response", { status: 403 }),
+      logError,
+    });
+
+    await expect(sender.sendVerificationEmail("customer@example.net", "482913"))
+      .rejects.toThrow("Resend email delivery failed with HTTP 403");
+
+    expect(logError).toHaveBeenCalledWith("Resend verification email delivery failed", {
+      code: "RESEND_HTTP_ERROR",
+      command: "POST /emails",
+      responseCode: 403,
+      response: undefined,
+    });
+    expect(JSON.stringify(logError.mock.calls)).not.toContain("resend-test-key");
+    expect(JSON.stringify(logError.mock.calls)).not.toContain("customer@example.net");
+    expect(JSON.stringify(logError.mock.calls)).not.toContain("482913");
+  });
+
+  it("requires a Resend API key when Resend is selected", () => {
+    expect(() => createVerificationEmailSender({
+      EMAIL_PROVIDER: "resend",
+      EMAIL_FROM: "Twiggy Genie <verify@example.com>",
+    })).toThrow(/RESEND_API_KEY/);
   });
 });
