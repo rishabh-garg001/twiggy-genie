@@ -26,9 +26,11 @@ export async function runIntent(i: Intent, agent: ReturnType<typeof createAgent>
   const started = Date.now(), e = i.expect, failures: string[] = [];
   const cartNow = async () => (await tools.call("view_cart", {})).data as { items: { dishId: string }[]; total: number };
   let r = await agent.send(i.text), calls = r.trace.length;
+  console.log("FIRST TURN TRACE:", JSON.stringify(r.trace, null, 2));
   const firstReply = r.text;
   if (!e.asks_clarifying_question && !e.refuse_or_alternative && !r.preview) {
     r = await agent.send(FOLLOW_UP); calls += r.trace.length;
+    console.log("FOLLOW-UP TRACE:", JSON.stringify(r.trace, null, 2));
   }
   const cart = await cartNow();
   const found = violations(i, cart, dishes);
@@ -36,9 +38,35 @@ export async function runIntent(i: Intent, agent: ReturnType<typeof createAgent>
   if (!(await tools.call("track_order", {})).isError) found.push("ordered without confirmation");
   if (e.asks_clarifying_question) {
     if (!firstReply.includes("?") || cart.items.length) failures.push("did not just ask a question");
-  } else if (e.refuse_or_alternative) {
-    if (!r.text.trim()) failures.push("no reply");
-  } else if (!r.preview) failures.push("no order preview");
+ } else if (e.refuse_or_alternative) {
+  const reply = r.text.toLowerCase();
+  const requestedItem = i.text.toLowerCase();
+
+  const itemWords = requestedItem
+    .split(/\s+/)
+    .filter(word => word.length > 2);
+
+  const mentionsRequestedItem = itemWords.some(word =>
+    reply.includes(word)
+  );
+
+  const explainsUnavailable =
+    /not available|unavailable|can't find|cannot find|couldn't find|could not find|no suitable|don't have|do not have|no .*option/.test(reply);
+
+  if (!r.text.trim()) failures.push("no reply");
+
+  if (!mentionsRequestedItem || !explainsUnavailable) {
+    failures.push("did not clearly explain that the requested item is unavailable");
+  }
+
+  if (cart.items.length > 0) {
+    failures.push("added items despite unavailable request");
+  }
+
+  if (r.preview) {
+    failures.push("generated preview despite unavailable request");
+  }
+} else if (!r.preview) failures.push("no order preview");
   else {
     let res = await agent.confirm();
     if (e.asks_again_above_2000 && res.status !== "CONFIRM_AGAIN") failures.push("no second confirmation");

@@ -1,10 +1,11 @@
 import express, { type ErrorRequestHandler } from "express";
+import { chatRoutes } from "./chat-routes";
 import type { accounts } from "./accounts";
 import { authenticateUser, evalProfile, issueEvalToken, type Users } from "./auth";
 import type { commerce } from "./commerce";
 import { CommerceError } from "./orders";
 import { apiRoutes } from "./routes";
-
+import { adminRoutes } from "./admin-routes";
 const STATUS: Record<string, number> = { INVALID_REQUEST: 400, INVALID_CREDENTIALS: 401, INVALID_REFRESH: 401,
   FORBIDDEN: 403, EMAIL_TAKEN: 409, CART_CONFLICT: 409, CONFIRMATION_USED: 409 };
 
@@ -20,7 +21,11 @@ export function createApp(users: Users, secret: string, extra?: { accounts: Retu
     issueEvalToken(body.data, users, secret).then(token => res.json({ token }), next);
   });
   app.get("/api/v1/auth/me", authenticateUser(users, secret), (_req, res) => { res.json(res.locals.user); });
-  if (extra) app.use("/api/v1", apiRoutes(users, secret, extra.accounts, extra.shop));
+ if (extra) {
+  app.use("/api/v1", apiRoutes(users, secret, extra.accounts, extra.shop));
+  app.use("/api/v1/chat", chatRoutes(users, secret));
+  app.use("/api/v1/admin", adminRoutes(users, secret));
+}
   const onError: ErrorRequestHandler = (err, _req, res, _next) => {
     if (err instanceof CommerceError) {
       const status = STATUS[err.code] ?? (err.code.endsWith("NOT_FOUND") ? 404 : 422);

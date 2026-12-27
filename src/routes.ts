@@ -5,9 +5,16 @@ import { authenticateUser, type User, type Users } from "./auth";
 import type { commerce } from "./commerce";
 import { CommerceError } from "./orders";
 
-const parse = <T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, data: unknown): T => {
+const parse = <S extends z.ZodType>(
+  schema: S,
+  data: unknown
+): z.output<S> => {
   const p = schema.safeParse(data);
-  if (!p.success) throw new CommerceError("INVALID_REQUEST");
+
+  if (!p.success) {
+    throw new CommerceError("INVALID_REQUEST");
+  }
+
   return p.data;
 };
 const num = z.coerce.number();

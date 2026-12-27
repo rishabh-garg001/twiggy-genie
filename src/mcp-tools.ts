@@ -7,8 +7,15 @@ export async function mcpTools(url: string, token: string): Promise<Tools> {
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
   return {
     async list() {
-      return (await client.listTools()).tools.map(t => ({ name: t.name, description: t.description, parametersJsonSchema: t.inputSchema }));
-    },
+  const tools = (await client.listTools()).tools;
+  console.log(JSON.stringify(tools, null, 2));
+
+  return tools.map(t => ({
+    name: t.name,
+    description: t.description,
+    parametersJsonSchema: t.inputSchema
+  }));
+},
     async call(name, args) {
       const r = await client.callTool({ name, arguments: args }) as any;
       return { isError: r.isError, data: r.structuredContent ?? r.content?.[0]?.text };

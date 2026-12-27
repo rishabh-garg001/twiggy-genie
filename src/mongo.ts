@@ -24,7 +24,7 @@ export const users: Users = {
   },
 };
 
-const CartModel = model("Cart", new Schema({ _id: String, restaurantId: String, version: Number,
+export const CartModel = model("Cart", new Schema({ _id: String, restaurantId: String, version: Number,
   items: [{ _id: false, dishId: String, quantity: Number }] }, { timestamps: true, versionKey: false }));
 const place = (d: any): Place => ({ id: d._id, name: d.name, city: d.city, cuisine: d.cuisine, rating: d.rating,
   isOpen: d.isOpen, openHours: d.openHours, lat: d.location.lat, lng: d.location.lng });
@@ -34,7 +34,7 @@ const menuDish = (d: any): MenuDish => ({ id: d._id, restaurantId: d.restaurantI
 
 const ConfirmationModel = model("OrderConfirmation", new Schema({ _id: String, userId: String, cartVersion: Number,
   total: Number, expiresAt: Number, used: Boolean, purgeAt: { type: Date, expires: 0 } }, { versionKey: false }));
-const OrderModel = model("Order", new Schema({ _id: String, userId: String, restaurantId: String, total: Number,
+export const OrderModel = model("Order", new Schema({ _id: String, userId: String, restaurantId: String, total: Number,
   etaMinutes: Number, status: String, changedAt: Number, items: [{ _id: false, dishId: String, quantity: Number, unitPrice: Number }],
   history: [{ _id: false, status: String, at: Number }] }, { timestamps: true, versionKey: false })
   .index({ userId: 1, createdAt: -1 }).index({ status: 1, changedAt: 1 }));

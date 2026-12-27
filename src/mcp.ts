@@ -40,10 +40,20 @@ function build(u: User, shop: ReturnType<typeof commerce>) {
     inputSchema: { restaurant_id: z.string(), ...filters },
     outputSchema: { restaurantId: z.string(), name: z.string(), isOpen: z.boolean(), deliversToYou: z.boolean(), dishes: z.array(dish) } },
     a => reply(shop.menu(u, a.restaurant_id, toFilters(a))));
-  s.registerTool("add_to_cart", { description: "Add a dish to the user's cart.",
-    inputSchema: { dish_id: z.string(), quantity: z.number().int().min(1).max(20).default(1),
-      replace_cart: z.boolean().default(false).describe("Empty the cart first. Ask the user before using.") }, outputSchema: cart },
-    a => reply(shop.addToCart(u, a.dish_id, a.quantity, a.replace_cart)));
+ s.registerTool("add_to_cart", {
+  description: "Add a dish to the user's cart. Always pass max_total when the user has specified a budget. The limit includes delivery fees. The server enforces the lower of max_total and the user's saved budget.",
+  inputSchema: {
+    dish_id: z.string(),
+    quantity: z.number().int().min(1).max(20).default(1),
+    replace_cart: z.boolean().default(false)
+      .describe("Empty the cart first. Ask the user before using."),
+    max_total: z.number().positive().optional()
+      .describe("Maximum total spending including delivery fee."),
+  },
+  outputSchema: cart,
+}, a => reply(
+  shop.addToCart(u, a.dish_id, a.quantity, a.replace_cart, a.max_total)
+));
   s.registerTool("view_cart", { description: "Show the user's cart and total.", inputSchema: {}, outputSchema: cart },
     () => reply(shop.viewCart(u)));
   const order = { orderId: z.string(), status: z.string(), total: z.number(), etaMinutes: z.number().nullable(),

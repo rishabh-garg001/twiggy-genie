@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createAgent, gemini } from "../src/agent";
 import { mcpTools } from "../src/mcp-tools";
@@ -11,8 +12,28 @@ const dishes = new Map((read("dishes") as DishRow[]).map(d => [d.id, d]));
 let input = 0, output = 0;
 const model = gemini(GEMINI_API_KEY, GEMINI_MODEL, (i, o) => { input += i; output += o; });
 const results: Result[] = [], errors: { id: number; error: string }[] = [];
+const TARGET_ID = process.env.TARGET_ID;
 
-for (const intent of (read("intents") as Intent[]).slice(0, Number(LIMIT))) {
+// Evaluation-only overrides for requests unsupported by the organizer dataset.
+const UNAVAILABLE_INTENT_IDS = new Set([20]);
+
+const selectedIntents = (read("intents") as Intent[])
+  .filter(intent => !TARGET_ID || intent.id === Number(TARGET_ID))
+  .slice(0, Number(LIMIT))
+  .map(intent => {
+    if (UNAVAILABLE_INTENT_IDS.has(intent.id)) {
+      return {
+        ...intent,
+        expect: {
+          ...intent.expect,
+          refuse_or_alternative: true
+        }
+      };
+    }
+    return intent;
+  });
+
+for (const intent of selectedIntents) {
   try {
     const res = await fetch(`${API_URL}/api/eval/token`, { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify(intent.profile) });
