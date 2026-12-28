@@ -10,7 +10,7 @@ type MailEnvironment = {
   SMTP_USER?: string;
   SMTP_PASS?: string;
   EMAIL_FROM?: string;
-  RESEND_API_KEY?: string;
+  BREVO_API_KEY?: string;
 };
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({
@@ -36,14 +36,15 @@ type EmailSenderDependencies = {
 
 const diagnosticText = (value: unknown, secrets: string[]) => {
   if (typeof value !== "string") return undefined;
-  let safe = value.slice(0, 500);
+  let safe = value;
   for (const secret of secrets) {
     if (secret) safe = safe.split(secret).join("[REDACTED]");
   }
   return safe
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[REDACTED_EMAIL]")
     .replace(/\b\d{6}\b/g, "[REDACTED_CODE]")
-    .replace(/[\r\n\t]+/g, " ");
+    .replace(/[\r\n\t]+/g, " ")
+    .slice(0, 500);
 };
 
 const logSmtpFailure = (
@@ -65,7 +66,7 @@ export function createVerificationEmailSender(
   env: MailEnvironment = process.env,
   dependencies: EmailSenderDependencies = {},
 ): VerificationEmailSender {
-  const { SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, EMAIL_FROM, RESEND_API_KEY } = env;
+  const { SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, EMAIL_FROM, BREVO_API_KEY } = env;
   const provider = (env.EMAIL_PROVIDER ?? "smtp").trim().toLowerCase();
   const logError = dependencies.logError ?? ((message, diagnostics) => console.error(message, diagnostics));
   const senderAddress = EMAIL_FROM;
@@ -103,10 +104,10 @@ export function createVerificationEmailSender(
       socketTimeout: 15_000,
     };
     transporter = (dependencies.createTransport ?? nodemailer.createTransport)(transportOptions);
-  } else if (provider === "resend") {
-    if (!RESEND_API_KEY) throw new Error("RESEND_API_KEY must be configured when EMAIL_PROVIDER=resend");
+  } else if (provider === "brevo") {
+    if (!BREVO_API_KEY) throw new Error("BREVO_API_KEY must be configured when EMAIL_PROVIDER=brevo");
   } else {
-    throw new Error("EMAIL_PROVIDER must be either smtp or resend");
+    throw new Error("EMAIL_PROVIDER must be either smtp or brevo");
   }
 
   return {
@@ -134,24 +135,30 @@ export function createVerificationEmailSender(
   </body>
 </html>`;
 
-      if (provider === "resend") {
-        const resendApiKey = RESEND_API_KEY;
-        if (!resendApiKey) throw new Error("RESEND_API_KEY must be configured when EMAIL_PROVIDER=resend");
-        const secrets = [resendApiKey, to, otp];
+      if (provider === "brevo") {
+        const brevoApiKey = BREVO_API_KEY;
+        if (!brevoApiKey) throw new Error("BREVO_API_KEY must be configured when EMAIL_PROVIDER=brevo");
+        const secrets = [brevoApiKey, EMAIL_FROM, to, otp];
         let response: Response;
         try {
-          response = await (dependencies.fetch ?? globalThis.fetch)("https://api.resend.com/emails", {
+          response = await (dependencies.fetch ?? globalThis.fetch)("https://api.brevo.com/v3/smtp/email", {
             method: "POST",
             headers: {
-              Authorization: `Bearer ${resendApiKey}`,
+              "api-key": brevoApiKey,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ from: senderAddress, to: [to], subject, text, html }),
+            body: JSON.stringify({
+              sender: { name: "Twiggy Genie", email: senderAddress },
+              to: [{ email: to }],
+              subject,
+              textContent: text,
+              htmlContent: html,
+            }),
             signal: AbortSignal.timeout(10_000),
           });
         } catch (error) {
           const details = error as { code?: unknown; command?: unknown; responseCode?: unknown; response?: unknown } | null;
-          logError("Resend verification email delivery failed", {
+          logError("Brevo verification email delivery failed", {
             code: diagnosticText(details?.code, secrets),
             command: diagnosticText(details?.command, secrets),
             responseCode: typeof details?.responseCode === "number" ? details.responseCode : undefined,
@@ -160,13 +167,23 @@ export function createVerificationEmailSender(
           throw error;
         }
         if (!response.ok) {
-          logError("Resend verification email delivery failed", {
-            code: "RESEND_HTTP_ERROR",
-            command: "POST /emails",
+          const responseBody = await response.text();
+          let providerError: { code?: unknown; message?: unknown } | undefined;
+          try {
+            providerError = JSON.parse(responseBody) as typeof providerError;
+          } catch {
+            providerError = undefined;
+          }
+          const providerDetails = [providerError?.code, providerError?.message]
+            .filter((detail): detail is string => typeof detail === "string")
+            .join(": ");
+          logError("Brevo verification email delivery failed", {
+            code: "BREVO_HTTP_ERROR",
+            command: "POST /v3/smtp/email",
             responseCode: response.status,
-            response: undefined,
+            response: diagnosticText(providerDetails, secrets),
           });
-          throw new Error(`Resend email delivery failed with HTTP ${response.status}`);
+          throw new Error(`Brevo email delivery failed with HTTP ${response.status}`);
         }
         return;
       }

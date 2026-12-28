@@ -80,11 +80,11 @@ describe("verification email sender", () => {
     expect(JSON.stringify(diagnostics)).not.toContain("private SMTP message");
   });
 
-  it("sends verification email through Resend's HTTPS API", async () => {
+  it("sends verification email through Brevo's HTTPS API", async () => {
     const environment = {
-      EMAIL_PROVIDER: "resend",
-      RESEND_API_KEY: "resend-test-key",
-      EMAIL_FROM: "Twiggy Genie <verify@example.com>",
+      EMAIL_PROVIDER: "brevo",
+      BREVO_API_KEY: "brevo-test-key",
+      EMAIL_FROM: "verify@example.com",
     };
     let request: { url: string; init?: RequestInit } | undefined;
     const sender = createVerificationEmailSender(environment, {
@@ -96,47 +96,51 @@ describe("verification email sender", () => {
 
     await sender.sendVerificationEmail("customer@example.net", "482913");
 
-    expect(request?.url).toBe("https://api.resend.com/emails");
-    expect(new Headers(request?.init?.headers).get("Authorization")).toBe("Bearer resend-test-key");
+    expect(request?.url).toBe("https://api.brevo.com/v3/smtp/email");
+    expect(new Headers(request?.init?.headers).get("api-key")).toBe("brevo-test-key");
+    expect(new Headers(request?.init?.headers).get("Content-Type")).toBe("application/json");
     expect(JSON.parse(String(request?.init?.body))).toMatchObject({
-      from: environment.EMAIL_FROM,
-      to: ["customer@example.net"],
+      sender: { name: "Twiggy Genie", email: environment.EMAIL_FROM },
+      to: [{ email: "customer@example.net" }],
       subject: "Verify your Twiggy Genie email",
-      text: expect.stringContaining("482913"),
-      html: expect.stringContaining("482913"),
+      textContent: expect.stringContaining("482913"),
+      htmlContent: expect.stringContaining("482913"),
     });
   });
 
-  it("reports Resend HTTP failures without logging request data", async () => {
+  it("reports Brevo HTTP failures without logging request data", async () => {
     const environment = {
-      EMAIL_PROVIDER: "resend",
-      RESEND_API_KEY: "resend-test-key",
-      EMAIL_FROM: "Twiggy Genie <verify@example.com>",
+      EMAIL_PROVIDER: "brevo",
+      BREVO_API_KEY: "brevo-test-key",
+      EMAIL_FROM: "verify@example.com",
     };
     const logError = vi.fn();
     const sender = createVerificationEmailSender(environment, {
-      fetch: async () => new Response("private provider response", { status: 403 }),
+      fetch: async () => new Response(JSON.stringify({
+        code: "unauthorized",
+        message: "Request from customer@example.net with code 482913 and brevo-test-key was rejected",
+      }), { status: 403 }),
       logError,
     });
 
     await expect(sender.sendVerificationEmail("customer@example.net", "482913"))
-      .rejects.toThrow("Resend email delivery failed with HTTP 403");
+      .rejects.toThrow("Brevo email delivery failed with HTTP 403");
 
-    expect(logError).toHaveBeenCalledWith("Resend verification email delivery failed", {
-      code: "RESEND_HTTP_ERROR",
-      command: "POST /emails",
+    expect(logError).toHaveBeenCalledWith("Brevo verification email delivery failed", {
+      code: "BREVO_HTTP_ERROR",
+      command: "POST /v3/smtp/email",
       responseCode: 403,
-      response: undefined,
+      response: "unauthorized: Request from [REDACTED] with code [REDACTED] and [REDACTED] was rejected",
     });
-    expect(JSON.stringify(logError.mock.calls)).not.toContain("resend-test-key");
+    expect(JSON.stringify(logError.mock.calls)).not.toContain("brevo-test-key");
     expect(JSON.stringify(logError.mock.calls)).not.toContain("customer@example.net");
     expect(JSON.stringify(logError.mock.calls)).not.toContain("482913");
   });
 
-  it("requires a Resend API key when Resend is selected", () => {
+  it("requires a Brevo API key when Brevo is selected", () => {
     expect(() => createVerificationEmailSender({
-      EMAIL_PROVIDER: "resend",
-      EMAIL_FROM: "Twiggy Genie <verify@example.com>",
-    })).toThrow(/RESEND_API_KEY/);
+      EMAIL_PROVIDER: "brevo",
+      EMAIL_FROM: "verify@example.com",
+    })).toThrow(/BREVO_API_KEY/);
   });
 });
