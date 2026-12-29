@@ -122,6 +122,7 @@ console.log("ACTIVE BUDGET:", activeBudget);
       const mark = history.length;
       history.push({ role: "user", parts: [{ text }] });
       const trace: { tool: string; ok: boolean }[] = [];
+      let successfulCartResult: any = null;
       try {
         const allowed = (await tools.list()).filter(t => t.name !== "place_order");
         for (let step = 0; step < maxSteps; step++) {
@@ -178,6 +179,9 @@ const res = allowed.some(t => t.name === c.name)
 console.log("ARGS:", JSON.stringify(args));
 console.log("RESULT:", JSON.stringify(res.data));
             trace.push({ tool: c.name, ok: !res.isError });
+            if (c.name === "add_to_cart" && !res.isError) {
+  successfulCartResult = res.data;
+}
             if (c.name === "add_to_cart" || c.name === "preview_order") { pending = null; armed = false; }
             if (c.name === "preview_order" && !res.isError) pending = res.data as Preview;
             parts.push({ functionResponse: { id: c.id, name: c.name, response: res.isError ? { error: res.data } : { result: res.data } } });
@@ -185,10 +189,24 @@ console.log("RESULT:", JSON.stringify(res.data));
           history.push({ role: "user", parts });
         }
         return { text: "I couldn't finish that. Could you narrow it down?", trace, preview: pending };
-      } catch (e) {
-        history.length = mark; // never leave half a turn behind
-        throw e;
-      }
+     } catch (e) {
+  history.length = mark;
+
+  if (successfulCartResult) {
+    const items = successfulCartResult.items ?? [];
+    const itemText = items
+      .map((item: any) => `${item.quantity}x ${item.name}`)
+      .join(", ");
+
+    return {
+      text: `Successfully added ${itemText} to your cart!\n\nSubtotal: ₹${successfulCartResult.subtotal}\nDelivery fee: ₹${successfulCartResult.fees}\nTotal: ₹${successfulCartResult.total}\n\nYour order has NOT been placed.`,
+      trace,
+      preview: pending
+    };
+  }
+
+  throw e;
+}
     },  
 
     /** Above the high-value limit the first press only arms; a second press places the order. */
